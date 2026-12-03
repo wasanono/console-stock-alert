@@ -52,8 +52,8 @@ def test_rejets():
     assert a.evaluer(cand("Console PS5 Slim vendeur tiers", 513.22, "Boulanger"), ld("PS5", "513.22", seller="Boulanger"))[0] == "REJET"
     assert a.evaluer(cand("PS5", 649.99), [])[0] == "REJET"
     assert a.evaluer(cand("Console PS5", 49.0), ld("PS5", "49.00"))[0] == "REJET"  # trop bas : accessoire
-    # Xbox Series X neuve sous 700 = incoherent (prix officiel bien au-dessus)
-    assert a.evaluer(cand("Xbox Series X", 599.99), ld("Xbox Series X", "599.99"))[0] == "REJET"
+    # Xbox Series X neuve sous 700 : possible (ancien stock vu sur Dealabs a 599,99), doit passer
+    assert a.evaluer(cand("Xbox Series X", 599.99), ld("Xbox Series X", "599.99"))[0] == "OK"
 
 
 def test_recond_et_suspect():
