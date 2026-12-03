@@ -91,6 +91,11 @@ def test_dealabs_bout_en_bout():
 def test_prix_page_ignore_chiffre_du_modele():
     v = a.verif_dealabs('<title>Console PS5 649,99€ chez Fnac</title>"isExpired":false,"merchantName":"Fnac"')
     assert v[0]["prix"] == 649.99
+    # cas reel vu en production : lu 5549 au lieu de 549
+    v = a.verif_dealabs('<title>Console Sony PlayStation 5 549€ chez Intermarché</title>')
+    assert v[0]["prix"] == 549.0
+    v = a.verif_dealabs('<title>PlayStation 5 Avec Lecteur CD 599€ chez Intermarché - Dealabs.com</title>')
+    assert v[0]["prix"] == 599.0
 
 
 def test_etat_et_doublons(tmp_path, monkeypatch):
