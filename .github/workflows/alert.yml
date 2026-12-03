@@ -9,6 +9,10 @@ on:
         description: "Envoyer seulement une notification de test"
         type: boolean
         default: false
+      rapport:
+        description: "Passage reel + resume envoye sur ntfy meme si rien n'est trouve"
+        type: boolean
+        default: false
 permissions:
   contents: write
 concurrency: console-alert
@@ -27,7 +31,7 @@ jobs:
       - name: Recherche et alertes
         if: ${{ !inputs.test_notif }}
         run: python scripts/agent.py
-        env: {NTFY_TOPIC: "${{ secrets.NTFY_TOPIC }}"}
+        env: {NTFY_TOPIC: "${{ secrets.NTFY_TOPIC }}", RAPPORT: "${{ inputs.rapport }}"}
       - name: Sauvegarde des offres deja notifiees
         if: ${{ !inputs.test_notif }}
         run: |
