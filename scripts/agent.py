@@ -7,12 +7,12 @@ PLAFOND = float(os.environ.get("PLAFOND", "700"))
 STATE = "state/seen.json"
 UA = "console-stock-alert/1.0 (veille perso, 1 requete par page)"
 
-# Modeles cibles. neuf_ok=False : seule une offre reconditionnee peut passer sous le plafond.
+# Modeles cibles.
 # plancher : en dessous, prix suspect -> notification "A VERIFIER" au lieu d'une alerte normale.
 MODELES = {
-    "PS5 Pro": {"re": r"ps5 ?pro|playstation 5 pro", "neuf_ok": False, "plancher": 450},
-    "PS5": {"re": r"ps5|playstation ?5", "neuf_ok": True, "plancher": 300},
-    "Xbox Series X": {"re": r"xbox series x\b|series x\b", "neuf_ok": False, "plancher": 300},
+    "PS5 Pro": {"re": r"ps5 ?pro|playstation 5 pro", "plancher": 450},
+    "PS5": {"re": r"ps5|playstation ?5", "plancher": 300},
+    "Xbox Series X": {"re": r"xbox series x\b|series x\b", "plancher": 300},
 }
 # Jamais une cible, meme avec le mot "console".
 HORS_CIBLE = re.compile(r"series s\b|one x|one s\b|ps4|portal|bon d'achat|\bhors ps5", re.I)
@@ -119,8 +119,6 @@ def evaluer(cand, verif):
     if not vendeur_ok(vendeur):
         return "REJET", None, f"vendeur non autorise ({vendeur or 'inconnu'})"
     recond = bool(RECOND.search(cand["titre"] + " " + cand.get("etat", "") + " " + o["etat"])) or "used" in o["etat"].lower() or "refurb" in o["etat"].lower()
-    if not MODELES[nom]["neuf_ok"] and not recond:
-        return "REJET", None, f"{nom} neuve sous le plafond : incoherent"
     offre = {**cand, "modele": nom, "prix": o["prix"], "vendeur": vendeur, "recond": recond}
     if o["prix"] < MODELES[nom]["plancher"]:
         return "A_VERIFIER", offre, "prix anormalement bas"
