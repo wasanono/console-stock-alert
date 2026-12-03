@@ -115,7 +115,7 @@ def evaluer(cand, verif):
     if cand["prix"] is None or abs(o["prix"] - cand["prix"]) > 0.01:
         return "REJET", None, f"prix discordant ({cand['prix']} vs page {o['prix']})"
     if not o["dispo"]:
-        return "REJET", None, "pas en stock sur la page"
+        return "REJET", None, "plus en stock (deal expire ou rupture)"
     if o["prix"] < PRIX_MIN_CONSOLE:
         return "REJET", None, f"prix {o['prix']} trop bas pour une console"
     if o["prix"] >= PLAFOND:
@@ -215,7 +215,11 @@ def lancer(candidats, verifier, topic, maintenant=None):
     ecrire(CACHE, gardes)
     journaliser(journal)
     print(f"{len(candidats)} candidats, {verifs} verifications, {envoyes} notification(s)")
-    return len(candidats), verifs, envoyes
+    raisons = {}
+    for g in gardes.values():
+        r = g["r"].split(" (")[0]
+        raisons[r] = raisons.get(r, 0) + 1
+    return len(candidats), verifs, envoyes, raisons
 
 
 def sante(topic, source, ok, detail, aujourd_hui=None):
@@ -334,13 +338,16 @@ def main():
     topic = os.environ["NTFY_TOPIC"]
     try:
         candidats, resume = collecter(topic)
-        n, verifs, envoyes = lancer(candidats, verifier, topic)
+        n, verifs, envoyes, raisons = lancer(candidats, verifier, topic)
     except Exception as e:
         sante(topic, "agent", False, f"plantage : {type(e).__name__} {str(e)[:150]}")
         raise
     if os.environ.get("RAPPORT") == "true":  # lancement manuel avec l'option rapport : resume meme si rien trouve
         ntfy(topic, f"Passage reel termine : {envoyes} offre(s) notifiee(s)",
-             "\n".join(resume + [f"{n} consoles candidates sous {PLAFOND:.0f} EUR, {verifs} verifiees ce passage"]),
+             "\n".join(resume + [
+                 f"{n} offres de console sous {PLAFOND:.0f} EUR trouvees, {envoyes} notifiee(s)",
+                 "Rejets : " + (", ".join(f"{v} {k}" for k, v in sorted(raisons.items(), key=lambda x: -x[1])) or "aucun"),
+                 f"{verifs} pages relues ce passage, les autres deja verifiees il y a moins de 6 h"]),
              "low", "https://github.com/wasanono/console-stock-alert/actions")
 
 
