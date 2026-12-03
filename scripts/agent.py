@@ -1,10 +1,14 @@
 """Agent d'alerte stock consoles : detecte, double-verifie, notifie via ntfy.
 Aucun contournement d'anti-robot : une source bloquee est journalisee et ignoree.
 """
-import hashlib, json, os, re, sys, urllib.request
+import hashlib, json, os, re, sys, time, urllib.request
 
 PLAFOND = float(os.environ.get("PLAFOND", "700"))
-STATE = "state/seen.json"
+STATE = "state/seen.json"        # offres deja notifiees
+CACHE = "state/cache.json"       # rejets recents : pas de re-verification avant CACHE_TTL
+SANTE = "state/sante.json"       # derniere alerte de panne par source
+JOURNAL = "state/journal.jsonl"  # nouvelles decisions seulement, lu par la revue Claude
+CACHE_TTL = 6 * 3600
 UA = "console-stock-alert/1.0 (veille perso, 1 requete par page)"
 
 # Modeles cibles.
@@ -125,45 +129,78 @@ def evaluer(cand, verif):
     return "OK", offre, ""
 
 
+def ntfy(topic, titre, corps, priorite, url=None):
+    h = {"Title": titre.encode("ascii", "ignore").decode(), "Priority": priorite, "Tags": "video_game"}
+    if url:
+        h["Click"] = url
+    req = urllib.request.Request(f"https://ntfy.sh/{topic}", data=corps.encode(), method="POST", headers=h)
+    urllib.request.urlopen(req, timeout=20).read()
+
+
 def notifier(topic, statut, o):
     titre = f"{'A VERIFIER - ' if statut == 'A_VERIFIER' else ''}{o['modele']} a {o['prix']:.2f} EUR"
     corps = (f"{'Reconditionnee' if o['recond'] else 'Neuve'} chez {o['vendeur']}\n{o['titre']}"
-             f"\nSource : {o['source']} (prix verifie 2 fois sur la source)")
-    req = urllib.request.Request(
-        f"https://ntfy.sh/{topic}", data=corps.encode(), method="POST",
-        headers={"Title": titre.encode("ascii", "ignore").decode(), "Priority": "high", "Click": o["url"], "Tags": "video_game"},
-    )
-    urllib.request.urlopen(req, timeout=20).read()
+             f"\nSource : {o['source']} (prix verifie 2 fois)")
+    # urgent = vibration longue meme en mode silencieux selon reglages ntfy
+    ntfy(topic, titre, corps, "urgent" if statut == "OK" else "high", o["url"])
 
 
 def cle(o):
     return hashlib.sha1(f"{o['url']}|{o['prix']:.2f}".encode()).hexdigest()[:16]
 
 
-def charger_etat():
+def lire(chemin, defaut):
     try:
-        with open(STATE) as f:
+        with open(chemin) as f:
             return json.load(f)
     except (OSError, ValueError):
-        return {}
+        return defaut
 
 
-def sauver_etat(etat):
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    with open(STATE, "w") as f:
-        json.dump(etat, f, indent=0, sort_keys=True)
+def ecrire(chemin, data):
+    os.makedirs(os.path.dirname(chemin), exist_ok=True)
+    with open(chemin, "w") as f:
+        json.dump(data, f, indent=0, sort_keys=True, ensure_ascii=False)
 
 
-def lancer(candidats, verifier, topic):
-    """candidats : offres detectees ; verifier(cand) -> offres relues independamment."""
-    etat, vues, envoyes = charger_etat(), set(), 0
+def journaliser(lignes, garder=1000):
+    if not lignes:
+        return
+    os.makedirs(os.path.dirname(JOURNAL), exist_ok=True)
+    try:
+        with open(JOURNAL) as f:
+            anciennes = f.read().splitlines()
+    except OSError:
+        anciennes = []
+    with open(JOURNAL, "w") as f:
+        f.write("\n".join((anciennes + [json.dumps(l, ensure_ascii=False) for l in lignes])[-garder:]) + "\n")
+
+
+def lancer(candidats, verifier, topic, maintenant=None):
+    """candidats : offres detectees ; verifier(cand) -> offres relues independamment.
+    Un rejet est mis en cache CACHE_TTL : pas de requete de verification d'ici la."""
+    now = maintenant or time.time()
+    etat, cache = lire(STATE, {}), lire(CACHE, {})
+    vues, gardes, journal, envoyes, verifs = set(), {}, [], 0, 0
     for c in candidats:
+        k0 = f"{c['url']}|{c.get('prix')}"
+        prev = cache.get(k0)
+        if prev and now - prev["t"] < CACHE_TTL:
+            gardes[k0] = prev
+            continue
+        verifs += 1
         try:
             statut, o, raison = evaluer(c, verifier(c))
+            erreur = False
         except Exception as e:
-            statut, o, raison = "REJET", None, f"verification en erreur ({type(e).__name__})"
+            statut, o, raison, erreur = "REJET", None, f"verification en erreur ({type(e).__name__})", True
+        if not prev or prev["r"] != raison:  # on ne journalise que les changements
+            journal.append({"t": time.strftime("%Y-%m-%d %H:%M", time.gmtime(now)), "statut": statut, "source": c.get("source"),
+                            "titre": c["titre"][:90], "prix": c.get("prix"), "vendeur": c.get("vendeur"), "raison": raison, "url": c["url"]})
         if statut == "REJET":
             print(f"rejet | {c.get('source')} | {c['titre'][:60]} | {c.get('prix')} | {raison}")
+            if not erreur:  # une erreur reseau sera retentee au prochain passage
+                gardes[k0] = {"r": raison, "t": now}
             continue
         k = cle(o)
         vues.add(k)
@@ -173,19 +210,35 @@ def lancer(candidats, verifier, topic):
         etat[k] = o["url"]
         envoyes += 1
         print(f"NOTIF {statut} | {o['modele']} | {o['prix']} | {o['vendeur']} | {o['url']}")
-    # une offre disparue puis revenue sera re-notifiee
-    sauver_etat({k: v for k, v in etat.items() if k in vues})
-    print(f"{len(candidats)} candidats, {envoyes} notification(s)")
+    # offre disparue puis revenue = re-notifiee ; cache limite aux offres encore en ligne
+    ecrire(STATE, {k: v for k, v in etat.items() if k in vues})
+    ecrire(CACHE, gardes)
+    journaliser(journal)
+    print(f"{len(candidats)} candidats, {verifs} verifications, {envoyes} notification(s)")
 
 
-# ---------- Source : Dealabs (flux RSS des groupes, puis relecture de la page du deal) ----------
-DEALABS_FLUX = ["playstation-5", "xbox-series-x", "consoles"]
+def sante(topic, source, ok, detail, aujourd_hui=None):
+    """Alerte 'agent en panne' : au plus une par jour et par source."""
+    jour = aujourd_hui or time.strftime("%Y-%m-%d", time.gmtime())
+    s = lire(SANTE, {})
+    if ok:
+        s.pop(source, None)
+    elif s.get(source) != jour:
+        print(f"PANNE {source} : {detail}")
+        ntfy(topic, f"Agent console en panne : {source}", f"{detail}\nLes autres sources continuent de tourner.", "default",
+             "https://github.com/wasanono/console-stock-alert/actions")
+        s[source] = jour
+    ecrire(SANTE, s)
 
 
 def http(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept-Language": "fr-FR"})
     with urllib.request.urlopen(req, timeout=25) as r:
         return r.read(3_000_000).decode("utf-8", "replace")
+
+
+# ---------- Source : Dealabs (flux RSS des groupes, puis relecture de la page du deal) ----------
+DEALABS_FLUX = ["playstation-5", "xbox-series-x", "consoles"]
 
 
 def dealabs_candidats(xml):
@@ -220,26 +273,68 @@ def verif_dealabs(html):
     }]
 
 
+# ---------- Source : E.Leclerc (page de recherche, puis fiche produit en donnees structurees) ----------
+LECLERC_RECHERCHES = ["ps5 console", "xbox series x console"]
+
+
+def leclerc_candidats(html):
+    """Une carte <article> par produit : titre, meilleur prix affiche ("599 € , 99") et "Vendu par X"."""
+    res = []
+    for bloc in html.split("<article")[1:]:
+        lien = re.search(r'href="(/fp/[^"?#]+)', bloc)
+        if not lien:
+            continue
+        titre = re.search(r"<h3[^>]*>(.*?)</h3>", bloc, re.S)
+        texte = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", bloc))
+        p = re.search(r"(?<![\w.,])(\d{1,4})\s*€\s*,\s*(\d{2})", texte)  # chiffres colles : sinon "Playstation 5 1243 €" donne 51243
+        v = re.search(r"Vendu par\s+(.+?)\s+(?:Autres offres|Le produit|$)", texte)
+        res.append({
+            "source": "Leclerc", "url": "https://www.e.leclerc" + lien.group(1),
+            "titre": re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", titre.group(1))).strip() if titre else lien.group(1),
+            "prix": prix(f"{p.group(1)},{p.group(2)}") if p else None,
+            "vendeur": v.group(1).strip() if v else "", "etat": "",
+        })
+    return res
+
+
 def verifier(c):
     if c["source"] == "Dealabs":
         return verif_dealabs(http(c["url"]))
     return offres_jsonld(http(c["url"]))
 
 
+def collecter(topic):
+    """Interroge chaque source ; signale une panne si elle ne repond plus ou si plus aucun prix n'est lisible."""
+    from urllib.parse import quote_plus
+    sources = [(f"Dealabs/{g}", f"https://www.dealabs.com/rss/groupe/{g}", dealabs_candidats) for g in DEALABS_FLUX]
+    sources += [(f"Leclerc/{q}", f"https://www.e.leclerc/recherche?q={quote_plus(q)}", leclerc_candidats) for q in LECLERC_RECHERCHES]
+    vus, candidats = set(), []
+    for nom, url, extraire in sources:
+        try:
+            items = extraire(http(url))
+            lisibles = sum(1 for c in items if c["prix"])
+            sante(topic, nom, lisibles > 0, f"{len(items)} offres lues, {lisibles} avec un prix lisible (le site a peut-etre change)")
+        except Exception as e:
+            items = []
+            sante(topic, nom, False, f"source injoignable : {type(e).__name__} {str(e)[:120]}")
+        print(f"source {nom} : {len(items)} offres")
+        for c in items:
+            if c["url"] not in vus:
+                vus.add(c["url"])
+                candidats.append(c)
+    # pre-filtre gratuit avant toute requete de verification ; chez Leclerc on ignore les vendeurs tiers des la liste
+    # shortcut: chez Leclerc seule l'offre la moins chere de chaque carte est vue ; ajouter la page "autres offres" si besoin
+    return [c for c in candidats if modele(c["titre"]) and c["prix"] and PRIX_MIN_CONSOLE <= c["prix"] < PLAFOND
+            and (c["source"] != "Leclerc" or vendeur_ok(c["vendeur"]))]
+
+
 def main():
     topic = os.environ["NTFY_TOPIC"]
-    vus, candidats = set(), []
-    for g in DEALABS_FLUX:
-        try:
-            for c in dealabs_candidats(http(f"https://www.dealabs.com/rss/groupe/{g}")):
-                if c["url"] not in vus:
-                    vus.add(c["url"])
-                    candidats.append(c)
-        except Exception as e:  # source indisponible : on journalise et on continue
-            print(f"source Dealabs/{g} indisponible : {type(e).__name__} {e}")
-    # pre-filtre gratuit avant de recharger les pages (evite une requete par deal hors sujet)
-    candidats = [c for c in candidats if modele(c["titre"]) and c["prix"] and PRIX_MIN_CONSOLE <= c["prix"] < PLAFOND]
-    lancer(candidats, verifier, topic)
+    try:
+        lancer(collecter(topic), verifier, topic)
+    except Exception as e:
+        sante(topic, "agent", False, f"plantage : {type(e).__name__} {str(e)[:150]}")
+        raise
 
 
 if __name__ == "__main__" and "--test-notif" not in sys.argv:
