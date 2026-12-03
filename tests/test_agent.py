@@ -1,0 +1,106 @@
+import os, sys
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
+import agent as a
+
+
+def page(name, price, avail="https://schema.org/InStock", seller="Fnac", cond="https://schema.org/NewCondition"):
+    return ('<script type="application/ld+json">{"@type":"Product","name":"%s","offers":{"@type":"Offer",'
+            '"price":"%s","availability":"%s","seller":{"@type":"Organization","name":"%s"},"itemCondition":"%s"}}</script>'
+            % (name, price, avail, seller, cond))
+
+
+def ld(*args, **kw):
+    return a.offres_jsonld(page(*args, **kw))
+
+
+def cand(titre, prix, vendeur="Fnac", source="t"):
+    return {"titre": titre, "prix": prix, "vendeur": vendeur, "url": "https://x.fr/p", "source": source, "etat": ""}
+
+
+def test_modele_titres_reels_dealabs():
+    ok = {
+        "Console Sony PS5 Slim Digitale - 825go et 2 manettes": "PS5",
+        "Console PS5 Edition numérique - Colmar (68)": "PS5",
+        "PS5 slim avec lecteur - Super U Noisy-le-Grand (93)": "PS5",
+        "Console Playstation 5 Pro - avec Manette sans fil DualSense Edge": "PS5 Pro",
+        "Xbox Series X 1 To": "Xbox Series X",
+    }
+    for t, m in ok.items():
+        assert a.modele(t) == m, t
+    for t in ["Manette sans fil Oniverse Corion Plasma Sunset - PS5, PS5 Pro, PC",
+              "Pack LOGITECH G - Volant de course + pédales Logitech G29 - PS5",
+              "20€ en bon d'achat sur les consoles, jeux vidéo et accessoires (Hors PS5)",
+              "Console Xbox Series S 512 Go", "GTA VI PS5 jeu", "Xbox One X 1 To", "Coque PS5 Slim"]:
+        assert a.modele(t) is None, t
+
+
+def test_prix():
+    assert a.prix("649,99 €") == 649.99 and a.prix("1 099,00") == 1099.0 and a.prix("599.99") == 599.99
+    assert a.prix("679€") == 679.0 and a.prix("") is None
+
+
+def test_ok_neuve():
+    s, o, _ = a.evaluer(cand("PS5 Standard", 649.99), ld("PS5", "649.99"))
+    assert s == "OK" and o["prix"] == 649.99
+
+
+def test_rejets():
+    assert a.evaluer(cand("PS5", 649.99), ld("PS5", "659.99"))[0] == "REJET"  # prix discordant
+    assert a.evaluer(cand("PS5", 649.99), ld("PS5", "649.99", avail="https://schema.org/OutOfStock"))[0] == "REJET"
+    assert a.evaluer(cand("PS5", 749.99), ld("PS5", "749.99"))[0] == "REJET"  # plafond
+    assert a.evaluer(cand("PS5", 649.99, "Vendeur particulier"), ld("PS5", "649.99", seller="Vendeur particulier"))[0] == "REJET"
+    assert a.evaluer(cand("Console PS5 Slim vendeur tiers", 513.22, "Boulanger"), ld("PS5", "513.22", seller="Boulanger"))[0] == "REJET"
+    assert a.evaluer(cand("PS5", 649.99), [])[0] == "REJET"
+    assert a.evaluer(cand("Console PS5", 49.0), ld("PS5", "49.00"))[0] == "REJET"  # trop bas : accessoire
+    # Xbox Series X neuve sous 700 = incoherent (prix officiel bien au-dessus)
+    assert a.evaluer(cand("Xbox Series X", 599.99), ld("Xbox Series X", "599.99"))[0] == "REJET"
+
+
+def test_recond_et_suspect():
+    s, o, _ = a.evaluer(cand("Xbox Series X reconditionnee", 489.0, "Back Market"),
+                        ld("Xbox Series X", "489.00", seller="Back Market", cond="https://schema.org/RefurbishedCondition"))
+    assert s == "OK" and o["recond"]
+    assert a.evaluer(cand("PS5 Digital", 199.0), ld("PS5", "199.00"))[0] == "A_VERIFIER"
+
+
+RSS = """<?xml version="1.0"?><rss xmlns:pepper="http://www.pepper.com/rss"><channel>
+<item><category>Consoles</category><pepper:merchant name="Cdiscount" price="679€"/>
+<title>Console Sony PS5 Slim Digitale - 825go et 2 manettes</title>
+<link>https://www.dealabs.com/bons-plans/ps5-slim-3477840?utm_source=rss</link></item>
+<item><pepper:merchant name="Electro Dépôt" price="29,94€"/><title>Manette sans fil PS5</title>
+<link>https://www.dealabs.com/bons-plans/manette-1</link></item>
+</channel></rss>"""
+
+
+def deal_page(prix_titre, expire="false", marchand="Cdiscount"):
+    return ('<html><head><title>Sony PS5 Slim %s€ chez %s - Dealabs.com</title></head>'
+            '<script>{"commentCount":135,"isExpired":%s,"merchantName":"%s"}</script></html>' % (prix_titre, marchand, expire, marchand))
+
+
+def test_dealabs_bout_en_bout():
+    cs = a.dealabs_candidats(RSS)
+    assert cs[0]["prix"] == 679.0 and cs[0]["vendeur"] == "Cdiscount"
+    assert cs[0]["url"] == "https://www.dealabs.com/bons-plans/ps5-slim-3477840"  # tracking retire
+    c = cs[0]
+    assert a.evaluer(c, a.verif_dealabs(deal_page("679")))[0] == "OK"
+    assert a.evaluer(c, a.verif_dealabs(deal_page("679", expire="true")))[0] == "REJET"  # expire
+    assert a.evaluer(c, a.verif_dealabs(deal_page("699")))[0] == "REJET"  # prix change
+    assert a.evaluer(c, a.verif_dealabs(deal_page("679", marchand="JoyBuy")))[0] == "REJET"  # enseigne hors liste
+
+
+def test_prix_page_ignore_chiffre_du_modele():
+    v = a.verif_dealabs('<title>Console PS5 649,99€ chez Fnac</title>"isExpired":false,"merchantName":"Fnac"')
+    assert v[0]["prix"] == 649.99
+
+
+def test_etat_et_doublons(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    envois = []
+    monkeypatch.setattr(a, "notifier", lambda topic, s, o: envois.append(o["prix"]))
+    c = cand("Console PS5", 649.99)
+    a.lancer([c], lambda _: ld("PS5", "649.99"), "t")
+    a.lancer([c], lambda _: ld("PS5", "649.99"), "t")
+    assert envois == [649.99]  # pas de doublon
+    a.lancer([], lambda _: [], "t")  # l'offre disparait...
+    a.lancer([c], lambda _: ld("PS5", "649.99"), "t")
+    assert envois == [649.99, 649.99]  # ...puis revient : re-notifiee
