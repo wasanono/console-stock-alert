@@ -210,7 +210,9 @@ def verif_dealabs(html):
     """Relit la page du deal : prix et enseigne du titre de page, et statut expire."""
     t = re.search(r"<title>(.*?)</title>", html, re.S)
     t = t.group(1) if t else ""
-    p = re.search(r"(?<!\w)(\d[\d\s.,]*)\s?(?:€|&euro;|\\u20ac)", t)  # (?<!\w) : ignore le 5 de "PS5"
+    # Titre Dealabs : "<deal> 549€ chez <enseigne>". Chiffres sans espace, sinon "PlayStation 5 549€" donne 5549.
+    p = (re.search(r"(?<![\w.,])(\d+(?:[.,]\d{1,2})?)\s?(?:€|&euro;|\\u20ac)\s*chez", t)
+         or re.search(r"(?<![\w.,])(\d+(?:[.,]\d{1,2})?)\s?(?:€|&euro;|\\u20ac)", t))
     v = re.search(r'"merchantName":"([^"]+)"', html)
     expire = re.search(r'"isExpired":(true|false)', html)
     return [{
