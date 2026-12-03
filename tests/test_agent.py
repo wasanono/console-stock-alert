@@ -109,3 +109,48 @@ def test_etat_et_doublons(tmp_path, monkeypatch):
     a.lancer([], lambda _: [], "t")  # l'offre disparait...
     a.lancer([c], lambda _: ld("PS5", "649.99"), "t")
     assert envois == [649.99, 649.99]  # ...puis revient : re-notifiee
+
+
+# Structure reelle d'une carte de la page de recherche E.Leclerc (attributs simplifies)
+LECLERC = """<div><article class="p"><div><img src="x.jpg"></div><div><h3><a href="/fp/console-playstation-5-edition-numerique-modele-slim-ps5-0711719020837">Console PlayStation 5 Édition Numérique (Modèle - Slim) (PS5) </a></h3>
+<p>Sony Playstation 5 </p></div><div><div><div><span></span></div><div><p><span>1243</span> <span><span>€</span> <span>,</span></span> <span>90</span></p></div></div></div>
+<p>Vendu par <span><a>Jeux Video Du Net </a></span></p><div><a>Autres offres dispo dès<b> 1 679€</b></a></div><p>Le produit a une évaluation de 4.5 sur 5</p></article>
+<article><div><h3><a href="/fp/console-playstation-5-edition-standard-ps5-123">Console PlayStation 5 Édition Standard (PS5)</a></h3></div>
+<div><p><span>599</span> <span><span>€</span> <span>,</span></span> <span>99</span></p></div><p>Vendu par <span><a>E.Leclerc </a></span></p></article>
+<article><div><h3><a href="/fp/manette-dualsense-ps5-9">Manette DualSense PS5</a></h3></div><p><span>69</span> <span>€</span> <span>,</span> <span>99</span></p><p>Vendu par <span>E.Leclerc</span></p></article></div>"""
+
+
+def test_leclerc_extraction():
+    cs = a.leclerc_candidats(LECLERC)
+    assert [(c["prix"], c["vendeur"]) for c in cs] == [(1243.9, "Jeux Video Du Net"), (599.99, "E.Leclerc"), (69.99, "E.Leclerc")]
+    assert cs[1]["url"] == "https://www.e.leclerc/fp/console-playstation-5-edition-standard-ps5-123"
+    assert a.modele(cs[1]["titre"]) == "PS5" and a.modele(cs[2]["titre"]) is None
+    # verification sur la fiche produit (donnees structurees) : vendeur tiers rejete, Leclerc accepte
+    assert a.evaluer(cs[1], ld("PS5", "599.99", seller="E.Leclerc"))[0] == "OK"
+    assert a.evaluer(cs[1], ld("PS5", "599.99", seller="Jeux Video Du Net"))[0] == "REJET"
+
+
+def test_cache_evite_les_requetes(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    appels = []
+    verif = lambda c: appels.append(1) or ld("PS5", "649.99", avail="https://schema.org/OutOfStock")
+    c = cand("Console PS5", 649.99)
+    a.lancer([c], verif, "t", maintenant=1000)
+    a.lancer([c], verif, "t", maintenant=1000 + 3600)          # dans les 6 h : pas de requete
+    assert len(appels) == 1
+    a.lancer([c], verif, "t", maintenant=1000 + a.CACHE_TTL + 1)  # apres 6 h : re-verifie
+    assert len(appels) == 2
+    lignes = open(a.JOURNAL).read().splitlines()
+    assert len(lignes) == 1  # meme raison de rejet : journalisee une seule fois
+
+
+def test_alerte_panne_une_fois_par_jour(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    envois = []
+    monkeypatch.setattr(a, "ntfy", lambda *args, **kw: envois.append(args[1]))
+    a.sante("t", "Leclerc/ps5", False, "bloque", aujourd_hui="2026-12-04")
+    a.sante("t", "Leclerc/ps5", False, "bloque", aujourd_hui="2026-12-04")
+    assert len(envois) == 1
+    a.sante("t", "Leclerc/ps5", True, "", aujourd_hui="2026-12-04")    # retabli
+    a.sante("t", "Leclerc/ps5", False, "bloque", aujourd_hui="2026-12-05")
+    assert len(envois) == 2
