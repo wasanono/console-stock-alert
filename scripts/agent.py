@@ -215,6 +215,7 @@ def lancer(candidats, verifier, topic, maintenant=None):
     ecrire(CACHE, gardes)
     journaliser(journal)
     print(f"{len(candidats)} candidats, {verifs} verifications, {envoyes} notification(s)")
+    return len(candidats), verifs, envoyes
 
 
 def sante(topic, source, ok, detail, aujourd_hui=None):
@@ -308,7 +309,7 @@ def collecter(topic):
     from urllib.parse import quote_plus
     sources = [(f"Dealabs/{g}", f"https://www.dealabs.com/rss/groupe/{g}", dealabs_candidats) for g in DEALABS_FLUX]
     sources += [(f"Leclerc/{q}", f"https://www.e.leclerc/recherche?q={quote_plus(q)}", leclerc_candidats) for q in LECLERC_RECHERCHES]
-    vus, candidats = set(), []
+    vus, candidats, resume = set(), [], []
     for nom, url, extraire in sources:
         try:
             items = extraire(http(url))
@@ -318,6 +319,7 @@ def collecter(topic):
             items = []
             sante(topic, nom, False, f"source injoignable : {type(e).__name__} {str(e)[:120]}")
         print(f"source {nom} : {len(items)} offres")
+        resume.append(f"{nom} : {len(items)} offres" + ("" if any(c["prix"] for c in items) else " (EN PANNE)"))
         for c in items:
             if c["url"] not in vus:
                 vus.add(c["url"])
@@ -325,16 +327,21 @@ def collecter(topic):
     # pre-filtre gratuit avant toute requete de verification ; chez Leclerc on ignore les vendeurs tiers des la liste
     # shortcut: chez Leclerc seule l'offre la moins chere de chaque carte est vue ; ajouter la page "autres offres" si besoin
     return [c for c in candidats if modele(c["titre"]) and c["prix"] and PRIX_MIN_CONSOLE <= c["prix"] < PLAFOND
-            and (c["source"] != "Leclerc" or vendeur_ok(c["vendeur"]))]
+            and (c["source"] != "Leclerc" or vendeur_ok(c["vendeur"]))], resume
 
 
 def main():
     topic = os.environ["NTFY_TOPIC"]
     try:
-        lancer(collecter(topic), verifier, topic)
+        candidats, resume = collecter(topic)
+        n, verifs, envoyes = lancer(candidats, verifier, topic)
     except Exception as e:
         sante(topic, "agent", False, f"plantage : {type(e).__name__} {str(e)[:150]}")
         raise
+    if os.environ.get("RAPPORT") == "true":  # lancement manuel avec l'option rapport : resume meme si rien trouve
+        ntfy(topic, f"Passage reel termine : {envoyes} offre(s) notifiee(s)",
+             "\n".join(resume + [f"{n} consoles candidates sous {PLAFOND:.0f} EUR, {verifs} verifiees ce passage"]),
+             "low", "https://github.com/wasanono/console-stock-alert/actions")
 
 
 if __name__ == "__main__" and "--test-notif" not in sys.argv:
