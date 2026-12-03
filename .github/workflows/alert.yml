@@ -1,8 +1,8 @@
 name: console-alert
 on:
   schedule:
-    # shortcut: toutes les 30 min pour tenir dans les 2000 min/mois gratuites d'un depot prive ; passer a */5 si le depot devient public
-    - cron: "*/30 * * * *"
+    # depot public : minutes Actions gratuites et illimitees ; GitHub peut retarder un passage de quelques minutes
+    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       test_notif:
@@ -33,5 +33,6 @@ jobs:
         run: |
           git config user.name "console-alert-bot"
           git config user.email "console-alert-bot@users.noreply.github.com"
+          date -u +%F > state/heartbeat  # 1 commit/jour max : evite la desactivation des crons apres 60 j sans activite
           git add -A state
           git diff --cached --quiet || (git commit -m "etat des offres" && git push)
