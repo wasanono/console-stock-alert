@@ -1,0 +1,37 @@
+name: console-alert
+on:
+  schedule:
+    # shortcut: toutes les 30 min pour tenir dans les 2000 min/mois gratuites d'un depot prive ; passer a */5 si le depot devient public
+    - cron: "*/30 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_notif:
+        description: "Envoyer seulement une notification de test"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency: console-alert
+jobs:
+  alert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - name: Notification de test
+        if: ${{ inputs.test_notif }}
+        run: python scripts/agent.py --test-notif
+        env: {NTFY_TOPIC: "${{ secrets.NTFY_TOPIC }}"}
+      - name: Recherche et alertes
+        if: ${{ !inputs.test_notif }}
+        run: python scripts/agent.py
+        env: {NTFY_TOPIC: "${{ secrets.NTFY_TOPIC }}"}
+      - name: Sauvegarde des offres deja notifiees
+        if: ${{ !inputs.test_notif }}
+        run: |
+          git config user.name "console-alert-bot"
+          git config user.email "console-alert-bot@users.noreply.github.com"
+          git add -A state
+          git diff --cached --quiet || (git commit -m "etat des offres" && git push)
