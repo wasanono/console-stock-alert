@@ -35,4 +35,4 @@ jobs:
           git config user.email "console-alert-bot@users.noreply.github.com"
           date -u +%F > state/heartbeat  # 1 commit/jour max : evite la desactivation des crons apres 60 j sans activite
           git add -A state
-          git diff --cached --quiet || (git commit -m "etat des offres" && git push)
+          git diff --cached --quiet || (git commit -m "etat des offres" && git pull --rebase && git push)
