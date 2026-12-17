@@ -230,9 +230,12 @@ def sante(topic, source, ok, detail, aujourd_hui=None):
         s.pop(source, None)
     elif s.get(source) != jour:
         print(f"PANNE {source} : {detail}")
-        ntfy(topic, f"Agent console en panne : {source}", f"{detail}\nLes autres sources continuent de tourner.", "default",
-             "https://github.com/wasanono/console-stock-alert/actions")
-        s[source] = jour
+        try:  # un ntfy indisponible (ex. 429) ne doit pas faire planter tout le passage
+            ntfy(topic, f"Agent console en panne : {source}", f"{detail}\nLes autres sources continuent de tourner.", "default",
+                 "https://github.com/wasanono/console-stock-alert/actions")
+            s[source] = jour
+        except Exception as e:  # pas memorise : l'alerte sera retentee au prochain passage
+            print(f"alerte panne non envoyee : {type(e).__name__} {str(e)[:100]}")
     ecrire(SANTE, s)
 
 
