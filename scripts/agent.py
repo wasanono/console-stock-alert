@@ -181,7 +181,7 @@ def lancer(candidats, verifier, topic, maintenant=None):
     Un rejet est mis en cache CACHE_TTL : pas de requete de verification d'ici la."""
     now = maintenant or time.time()
     etat, cache = lire(STATE, {}), lire(CACHE, {})
-    vues, gardes, journal, envoyes, verifs = set(), {}, [], 0, 0
+    vues, gardes, journal, envoyes, verifs, echecs = set(), {}, [], 0, 0, 0
     for c in candidats:
         k0 = f"{c['url']}|{c.get('prix')}"
         prev = cache.get(k0)
@@ -206,7 +206,12 @@ def lancer(candidats, verifier, topic, maintenant=None):
         vues.add(k)
         if k in etat:
             continue
-        notifier(topic, statut, o)
+        try:
+            notifier(topic, statut, o)
+        except Exception as e:  # ntfy indisponible : non memorisee, renotifiee au prochain passage
+            echecs += 1
+            print(f"NOTIF EN ECHEC {type(e).__name__} | {o['modele']} | {o['prix']} | {o['url']}")
+            continue
         etat[k] = o["url"]
         envoyes += 1
         print(f"NOTIF {statut} | {o['modele']} | {o['prix']} | {o['vendeur']} | {o['url']}")
@@ -215,6 +220,8 @@ def lancer(candidats, verifier, topic, maintenant=None):
     ecrire(CACHE, gardes)
     journaliser(journal)
     print(f"{len(candidats)} candidats, {verifs} verifications, {envoyes} notification(s)")
+    if echecs:  # etat deja sauve ; passage en rouge pour que l'echec se voie dans Actions
+        raise RuntimeError(f"{echecs} notification(s) d'offre non envoyee(s)")
     raisons = {}
     for g in gardes.values():
         r = g["r"].split(" (")[0]
