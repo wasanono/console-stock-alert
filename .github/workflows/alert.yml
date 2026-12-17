@@ -33,7 +33,7 @@ jobs:
         run: python scripts/agent.py
         env: {NTFY_TOPIC: "${{ secrets.NTFY_TOPIC }}", RAPPORT: "${{ inputs.rapport }}"}
       - name: Sauvegarde des offres deja notifiees
-        if: ${{ !inputs.test_notif }}
+        if: ${{ !cancelled() && !inputs.test_notif }}  # meme si l'agent a echoue : garder seen.json et le journal
         run: |
           git config user.name "console-alert-bot"
           git config user.email "console-alert-bot@users.noreply.github.com"
