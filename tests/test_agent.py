@@ -169,3 +169,23 @@ def test_panne_ntfy_429_ne_plante_pas(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "ntfy", lambda *args, **kw: envois.append(args[1]))
     a.sante("t", "Leclerc/ps5 console", False, "source injoignable : HTTPError 403", aujourd_hui="2026-12-16")
     assert len(envois) == 1
+
+
+def test_notif_offre_en_echec_ne_perd_rien(tmp_path, monkeypatch):
+    import pytest
+    # ntfy en 429 sur la 1re offre : la 2e part quand meme, l'etat est sauve, la 1re est renotifiee ensuite
+    monkeypatch.chdir(tmp_path)
+    c1, c2 = cand("Console PS5", 649.99), dict(cand("Console PS5", 599.99), url="https://x.fr/p2")
+    envois = []
+    def ntfy_429_sur_649(topic, s, o):
+        if o["prix"] == 649.99:
+            raise OSError("HTTP Error 429")
+        envois.append(o["prix"])
+    monkeypatch.setattr(a, "notifier", ntfy_429_sur_649)
+    verif = lambda c: ld("PS5", f"{c['prix']:.2f}")
+    with pytest.raises(RuntimeError):
+        a.lancer([c1, c2], verif, "t", maintenant=1000)
+    assert envois == [599.99] and len(a.lire(a.STATE, {})) == 1
+    monkeypatch.setattr(a, "notifier", lambda topic, s, o: envois.append(o["prix"]))
+    a.lancer([c1, c2], verif, "t", maintenant=1000 + 60)
+    assert envois == [599.99, 649.99]
