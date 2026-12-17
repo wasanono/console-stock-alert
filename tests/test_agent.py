@@ -154,3 +154,18 @@ def test_alerte_panne_une_fois_par_jour(tmp_path, monkeypatch):
     a.sante("t", "Leclerc/ps5", True, "", aujourd_hui="2026-12-04")    # retabli
     a.sante("t", "Leclerc/ps5", False, "bloque", aujourd_hui="2026-12-05")
     assert len(envois) == 2
+
+
+def test_panne_ntfy_429_ne_plante_pas(tmp_path, monkeypatch):
+    # cas reel 2026-12-16 14:11 : Leclerc 403 puis ntfy 429 dans sante() -> passage entier en echec
+    import urllib.error
+    monkeypatch.chdir(tmp_path)
+    def ko(*args, **kw):
+        raise urllib.error.HTTPError("https://ntfy.sh/t", 429, "Too Many Requests", {}, None)
+    monkeypatch.setattr(a, "ntfy", ko)
+    a.sante("t", "Leclerc/ps5 console", False, "source injoignable : HTTPError 403", aujourd_hui="2026-12-16")
+    assert "Leclerc/ps5 console" not in a.lire(a.SANTE, {})  # non memorisee, donc retentee
+    envois = []
+    monkeypatch.setattr(a, "ntfy", lambda *args, **kw: envois.append(args[1]))
+    a.sante("t", "Leclerc/ps5 console", False, "source injoignable : HTTPError 403", aujourd_hui="2026-12-16")
+    assert len(envois) == 1
