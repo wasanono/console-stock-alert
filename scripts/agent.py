@@ -352,6 +352,7 @@ def main():
     except Exception as e:
         sante(topic, "agent", False, f"plantage : {type(e).__name__} {str(e)[:150]}")
         raise
+    sante(topic, "agent", True, "")  # passage reussi : un nouveau plantage le meme jour sera de nouveau signale
     if os.environ.get("RAPPORT") == "true":  # lancement manuel avec l'option rapport : resume meme si rien trouve
         ntfy(topic, f"Passage reel termine : {envoyes} offre(s) notifiee(s)",
              "\n".join(resume + [
