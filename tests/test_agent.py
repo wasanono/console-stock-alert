@@ -189,3 +189,15 @@ def test_notif_offre_en_echec_ne_perd_rien(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "notifier", lambda topic, s, o: envois.append(o["prix"]))
     a.lancer([c1, c2], verif, "t", maintenant=1000 + 60)
     assert envois == [599.99, 649.99]
+
+
+def test_panne_agent_effacee_apres_passage_reussi(tmp_path, monkeypatch):
+    # piste (c) : l'entree "agent" de sante.json restait apres un plantage, donc un 2e plantage le meme jour etait muet
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NTFY_TOPIC", "t")
+    monkeypatch.delenv("RAPPORT", raising=False)
+    a.ecrire(a.SANTE, {"agent": "2026-12-19"})
+    monkeypatch.setattr(a, "collecter", lambda topic: ([], []))
+    monkeypatch.setattr(a, "lancer", lambda *args, **kw: (0, 0, 0, {}))
+    a.main()
+    assert "agent" not in a.lire(a.SANTE, {})
