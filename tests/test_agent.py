@@ -201,3 +201,28 @@ def test_panne_agent_effacee_apres_passage_reussi(tmp_path, monkeypatch):
     monkeypatch.setattr(a, "lancer", lambda *args, **kw: (0, 0, 0, {}))
     a.main()
     assert "agent" not in a.lire(a.SANTE, {})
+
+
+def test_une_alerte_panne_par_site(tmp_path, monkeypatch):
+    # cas reel 2026-12-23 00:50 : les 2 recherches Leclerc en 403 -> 2 alertes ntfy identiques (12 en une semaine)
+    import urllib.error
+    monkeypatch.chdir(tmp_path)
+    a.ecrire(a.SANTE, {"Leclerc/ps5 console": "2026-12-22"})  # ancienne cle par recherche
+    envois, bloque = [], {"ps5", "xbox"}
+    monkeypatch.setattr(a, "ntfy", lambda *args, **kw: envois.append(args[1]))
+    def http(url):
+        if "leclerc" in url:
+            if any(m in url for m in bloque):
+                raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+            return ""
+        return RSS
+    monkeypatch.setattr(a, "http", http)
+    monkeypatch.setattr(a, "leclerc_candidats", lambda html: [{"prix": 599.0, "titre": "x", "url": "u"}])
+    a.collecter("t")
+    assert envois == ["Agent console en panne : Leclerc"]
+    bloque.discard("ps5")  # 1re recherche retablie, 2e toujours bloquee : le site reste en panne
+    a.collecter("t")
+    assert len(envois) == 1 and "Leclerc" in a.lire(a.SANTE, {})
+    bloque.clear()
+    a.collecter("t")
+    assert a.lire(a.SANTE, {}) == {}  # site retabli : anciennes cles par recherche effacees aussi
