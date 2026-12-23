@@ -233,8 +233,8 @@ def sante(topic, source, ok, detail, aujourd_hui=None):
     """Alerte 'agent en panne' : au plus une par jour et par source."""
     jour = aujourd_hui or time.strftime("%Y-%m-%d", time.gmtime())
     s = lire(SANTE, {})
-    if ok:
-        s.pop(source, None)
+    if ok:  # efface aussi les anciennes cles par recherche ("Leclerc/ps5 console")
+        s = {k: v for k, v in s.items() if k != source and not k.startswith(source + "/")}
     elif s.get(source) != jour:
         print(f"PANNE {source} : {detail}")
         try:  # un ntfy indisponible (ex. 429) ne doit pas faire planter tout le passage
@@ -323,21 +323,25 @@ def collecter(topic):
     from urllib.parse import quote_plus
     sources = [(f"Dealabs/{g}", f"https://www.dealabs.com/rss/groupe/{g}", dealabs_candidats) for g in DEALABS_FLUX]
     sources += [(f"Leclerc/{q}", f"https://www.e.leclerc/recherche?q={quote_plus(q)}", leclerc_candidats) for q in LECLERC_RECHERCHES]
-    vus, candidats, resume = set(), [], []
+    vus, candidats, resume, pannes = set(), [], [], {}
     for nom, url, extraire in sources:
         try:
             items = extraire(http(url))
             lisibles = sum(1 for c in items if c["prix"])
-            sante(topic, nom, lisibles > 0, f"{len(items)} offres lues, {lisibles} avec un prix lisible (le site a peut-etre change)")
+            detail = "" if lisibles else f"{len(items)} offres lues, 0 avec un prix lisible (le site a peut-etre change)"
         except Exception as e:
-            items = []
-            sante(topic, nom, False, f"source injoignable : {type(e).__name__} {str(e)[:120]}")
+            items, detail = [], f"source injoignable : {type(e).__name__} {str(e)[:120]}"
+        # une alerte par site, pas par recherche : les 2 recherches Leclerc tombent ensemble (403)
+        site = nom.split("/")[0]
+        pannes[site] = pannes.get(site) or (f"{nom} : {detail}" if detail else "")
         print(f"source {nom} : {len(items)} offres")
         resume.append(f"{nom} : {len(items)} offres" + ("" if any(c["prix"] for c in items) else " (EN PANNE)"))
         for c in items:
             if c["url"] not in vus:
                 vus.add(c["url"])
                 candidats.append(c)
+    for site, detail in pannes.items():
+        sante(topic, site, not detail, detail)
     # pre-filtre gratuit avant toute requete de verification ; chez Leclerc on ignore les vendeurs tiers des la liste
     # shortcut: chez Leclerc seule l'offre la moins chere de chaque carte est vue ; ajouter la page "autres offres" si besoin
     return [c for c in candidats if modele(c["titre"]) and c["prix"] and PRIX_MIN_CONSOLE <= c["prix"] < PLAFOND
