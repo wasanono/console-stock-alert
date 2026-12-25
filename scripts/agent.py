@@ -107,6 +107,8 @@ def evaluer(cand, verif):
         return "REJET", None, "hors cible ou accessoire"
     if VENDEURS_KO.search(cand["titre"]):
         return "REJET", None, "vendeur tiers / marketplace"
+    if verif and not any(o["dispo"] for o in verif):  # avant le prix : une page expiree n'affiche plus le prix du deal
+        return "REJET", None, "plus en stock (deal expire ou rupture)"
     verif = [o for o in verif if o["prix"] is not None]
     if not verif:
         return "REJET", None, "aucun prix relu (verification impossible)"
