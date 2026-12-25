@@ -1,4 +1,5 @@
-import os, sys
+import os, sys, urllib.error
+import pytest
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 import agent as a
 
@@ -226,3 +227,24 @@ def test_une_alerte_panne_par_site(tmp_path, monkeypatch):
     bloque.clear()
     a.collecter("t")
     assert a.lire(a.SANTE, {}) == {}  # site retabli : anciennes cles par recherche effacees aussi
+
+
+@pytest.mark.parametrize("err", [urllib.error.URLError(TimeoutError("timed out")), TimeoutError("timed out")])  # connexion / lecture
+def test_ntfy_qui_pend_une_seule_attente(err, tmp_path, monkeypatch):
+    # piste (a) : ntfy muet = 20 s d'attente par offre ; avec beaucoup d'offres, timeout-minutes: 5 tue le job
+    # avant la sauvegarde. Apres une 1re expiration, les autres offres attendent le passage suivant.
+    monkeypatch.chdir(tmp_path)
+    cs = [dict(cand("Console PS5", 600.0 + i), url=f"https://x.fr/p{i}") for i in range(4)]
+    appels = []
+    def pend(topic, s, o):
+        appels.append(o["prix"])
+        raise err
+    monkeypatch.setattr(a, "notifier", pend)
+    verif = lambda c: ld("PS5", f"{c['prix']:.2f}")
+    with pytest.raises(RuntimeError, match="4 notification"):
+        a.lancer(cs, verif, "t", maintenant=1000)
+    assert appels == [600.0] and a.lire(a.STATE, {}) == {}
+    envois = []
+    monkeypatch.setattr(a, "notifier", lambda topic, s, o: envois.append(o["prix"]))
+    a.lancer(cs, verif, "t", maintenant=1000 + 60)
+    assert envois == [600.0, 601.0, 602.0, 603.0]
