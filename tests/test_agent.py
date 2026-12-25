@@ -248,3 +248,14 @@ def test_ntfy_qui_pend_une_seule_attente(err, tmp_path, monkeypatch):
     monkeypatch.setattr(a, "notifier", lambda topic, s, o: envois.append(o["prix"]))
     a.lancer(cs, verif, "t", maintenant=1000 + 60)
     assert envois == [600.0, 601.0, 602.0, 603.0]
+
+
+def test_deal_expire_raison_juste():
+    # cas reels du 25/12 : pages expirees dont le titre n'a plus "<prix>€ chez", journalisees a tort en "prix discordant" / "aucun prix relu"
+    attendu = "plus en stock (deal expire ou rupture)"
+    t = '<title>Console Xbox Series X Noir – 549,99 € avec le code ECOLE26, at Fnac | Dealabs</title>"merchantName":"Fnac" "isExpired":true'
+    c = cand("Console Microsoft Xbox Series X Noir (549,99 € avec le code ECOLE26)", 599.99, source="Dealabs")
+    assert a.evaluer(c, a.verif_dealabs(t))[2] == attendu
+    t = '<title>Pack Fnac Xbox Series X Noir + Assassin&#039;s Creed Shadows – via retrait magasin, à Fnac</title>"merchantName":"Fnac" "isExpired":true'
+    c = cand("Pack Fnac Xbox Series X Noir + Assassin's Creed Shadows (via retrait magasin)", 549.99, source="Dealabs")
+    assert a.evaluer(c, a.verif_dealabs(t))[2] == attendu
