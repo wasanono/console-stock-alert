@@ -182,6 +182,7 @@ def lancer(candidats, verifier, topic, maintenant=None):
     now = maintenant or time.time()
     etat, cache = lire(STATE, {}), lire(CACHE, {})
     vues, gardes, journal, envoyes, verifs, echecs = set(), {}, [], 0, 0, 0
+    ntfy_muet = False
     for c in candidats:
         k0 = f"{c['url']}|{c.get('prix')}"
         prev = cache.get(k0)
@@ -206,10 +207,14 @@ def lancer(candidats, verifier, topic, maintenant=None):
         vues.add(k)
         if k in etat:
             continue
+        if ntfy_muet:  # ntfy a deja expire : pas 20 s d'attente par offre (timeout du job), renotifiee au prochain passage
+            echecs += 1
+            continue
         try:
             notifier(topic, statut, o)
         except Exception as e:  # ntfy indisponible : non memorisee, renotifiee au prochain passage
             echecs += 1
+            ntfy_muet = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
             print(f"NOTIF EN ECHEC {type(e).__name__} | {o['modele']} | {o['prix']} | {o['url']}")
             continue
         etat[k] = o["url"]
