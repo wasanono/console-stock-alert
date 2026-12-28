@@ -198,7 +198,7 @@ def test_panne_agent_effacee_apres_passage_reussi(tmp_path, monkeypatch):
     monkeypatch.setenv("NTFY_TOPIC", "t")
     monkeypatch.delenv("RAPPORT", raising=False)
     a.ecrire(a.SANTE, {"agent": "2026-12-19"})
-    monkeypatch.setattr(a, "collecter", lambda topic: ([], []))
+    monkeypatch.setattr(a, "collecter", lambda topic: ([], [], {}))
     monkeypatch.setattr(a, "lancer", lambda *args, **kw: (0, 0, 0, {}))
     a.main()
     assert "agent" not in a.lire(a.SANTE, {})
@@ -219,13 +219,13 @@ def test_une_alerte_panne_par_site(tmp_path, monkeypatch):
         return RSS
     monkeypatch.setattr(a, "http", http)
     monkeypatch.setattr(a, "leclerc_candidats", lambda html: [{"prix": 599.0, "titre": "x", "url": "u"}])
-    a.collecter("t")
+    a.signaler_pannes("t", a.collecter("t")[2])
     assert envois == ["Agent console en panne : Leclerc"]
     bloque.discard("ps5")  # 1re recherche retablie, 2e toujours bloquee : le site reste en panne
-    a.collecter("t")
+    a.signaler_pannes("t", a.collecter("t")[2])
     assert len(envois) == 1 and "Leclerc" in a.lire(a.SANTE, {})
     bloque.clear()
-    a.collecter("t")
+    a.signaler_pannes("t", a.collecter("t")[2])
     assert a.lire(a.SANTE, {}) == {}  # site retabli : anciennes cles par recherche effacees aussi
 
 
@@ -259,3 +259,22 @@ def test_deal_expire_raison_juste():
     t = '<title>Pack Fnac Xbox Series X Noir + Assassin&#039;s Creed Shadows – via retrait magasin, à Fnac</title>"merchantName":"Fnac" "isExpired":true'
     c = cand("Pack Fnac Xbox Series X Noir + Assassin's Creed Shadows (via retrait magasin)", 549.99, source="Dealabs")
     assert a.evaluer(c, a.verif_dealabs(t))[2] == attendu
+
+
+def test_offres_notifiees_avant_alertes_panne(tmp_path, monkeypatch):
+    # piste (b), cas reel 2026-12-16 : Leclerc en 403 + ntfy en 429 ; l'alerte de panne Leclerc partait avant les offres
+    # (et etait retentee a chaque passage) : elle consommait le quota ntfy au detriment d'une vraie offre
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("NTFY_TOPIC", "t")
+    monkeypatch.delenv("RAPPORT", raising=False)
+    titres = []
+    monkeypatch.setattr(a, "ntfy", lambda topic, titre, *args, **kw: titres.append(titre))
+    def http(url):
+        if "leclerc" in url:
+            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, None)
+        return "<rss/>"
+    monkeypatch.setattr(a, "http", http)
+    monkeypatch.setattr(a, "dealabs_candidats", lambda xml: [cand("Console Xbox Series X - 1 To", 549.99, source="Dealabs")])
+    monkeypatch.setattr(a, "verifier", lambda c: ld("Xbox Series X", "549.99"))
+    a.main()
+    assert titres == ["Xbox Series X a 549.99 EUR", "Agent console en panne : Leclerc"]
