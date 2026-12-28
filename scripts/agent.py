@@ -326,7 +326,7 @@ def verifier(c):
 
 
 def collecter(topic):
-    """Interroge chaque source ; signale une panne si elle ne repond plus ou si plus aucun prix n'est lisible."""
+    """Interroge chaque source ; renvoie aussi les pannes par site (source muette ou plus aucun prix lisible), signalees apres les offres."""
     from urllib.parse import quote_plus
     sources = [(f"Dealabs/{g}", f"https://www.dealabs.com/rss/groupe/{g}", dealabs_candidats) for g in DEALABS_FLUX]
     sources += [(f"Leclerc/{q}", f"https://www.e.leclerc/recherche?q={quote_plus(q)}", leclerc_candidats) for q in LECLERC_RECHERCHES]
@@ -347,22 +347,28 @@ def collecter(topic):
             if c["url"] not in vus:
                 vus.add(c["url"])
                 candidats.append(c)
-    for site, detail in pannes.items():
-        sante(topic, site, not detail, detail)
     # pre-filtre gratuit avant toute requete de verification ; chez Leclerc on ignore les vendeurs tiers des la liste
     # shortcut: chez Leclerc seule l'offre la moins chere de chaque carte est vue ; ajouter la page "autres offres" si besoin
     return [c for c in candidats if modele(c["titre"]) and c["prix"] and PRIX_MIN_CONSOLE <= c["prix"] < PLAFOND
-            and (c["source"] != "Leclerc" or vendeur_ok(c["vendeur"]))], resume
+            and (c["source"] != "Leclerc" or vendeur_ok(c["vendeur"]))], resume, pannes
+
+
+def signaler_pannes(topic, pannes):
+    for site, detail in pannes.items():
+        sante(topic, site, not detail, detail)
 
 
 def main():
     topic = os.environ["NTFY_TOPIC"]
+    pannes = {}
     try:
-        candidats, resume = collecter(topic)
+        candidats, resume, pannes = collecter(topic)
         n, verifs, envoyes, raisons = lancer(candidats, verifier, topic)
     except Exception as e:
         sante(topic, "agent", False, f"plantage : {type(e).__name__} {str(e)[:150]}")
         raise
+    finally:  # offres d'abord : si ntfy limite (429), son quota sert aux offres avant les alertes de panne
+        signaler_pannes(topic, pannes)
     sante(topic, "agent", True, "")  # passage reussi : un nouveau plantage le meme jour sera de nouveau signale
     if os.environ.get("RAPPORT") == "true":  # lancement manuel avec l'option rapport : resume meme si rien trouve
         ntfy(topic, f"Passage reel termine : {envoyes} offre(s) notifiee(s)",
